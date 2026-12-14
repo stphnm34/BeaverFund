@@ -1,0 +1,45 @@
+import type { SymbolViewProps } from 'expo-symbols';
+
+/** Material Symbol names accepted by expo-symbols on Android and the web. */
+export type AndroidSymbol = Extract<SymbolViewProps['name'], { android?: unknown }>['android'] & string;
+
+/** The icons used across the app: SF Symbols on iPhone, Material Symbols elsewhere. */
+export const Icons = {
+  fund: { ios: 'building.columns.fill', md: 'account_balance' },
+  upload: { ios: 'icloud.and.arrow.up.fill', md: 'cloud_upload' },
+  members: { ios: 'person.2.fill', md: 'group' },
+  loans: { ios: 'banknote.fill', md: 'payments' },
+  settings: { ios: 'gearshape.fill', md: 'settings' },
+  add: { ios: 'plus', md: 'add' },
+  addPerson: { ios: 'person.badge.plus', md: 'person_add' },
+  deposit: { ios: 'arrow.down.circle.fill', md: 'savings' },
+  payment: { ios: 'checkmark.circle.fill', md: 'receipt_long' },
+  newLoan: { ios: 'arrow.up.circle.fill', md: 'add_card' },
+  payout: { ios: 'gift.fill', md: 'redeem' },
+  share: { ios: 'square.and.arrow.up', md: 'ios_share' },
+  warning: { ios: 'exclamationmark.triangle.fill', md: 'warning' },
+  clock: { ios: 'clock.fill', md: 'schedule' },
+  calendar: { ios: 'calendar', md: 'calendar_month' },
+  percent: { ios: 'percent', md: 'percent' },
+  fine: { ios: 'exclamationmark.circle.fill', md: 'gavel' },
+  trash: { ios: 'trash', md: 'delete' },
+  savings: { ios: 'dollarsign.circle.fill', md: 'savings' },
+  lock: { ios: 'lock.fill', md: 'lock' },
+  user: { ios: 'person.fill', md: 'person' },
+  eye: { ios: 'eye', md: 'visibility' },
+  eyeOff: { ios: 'eye.slash', md: 'visibility_off' },
+  arrowRight: { ios: 'arrow.right', md: 'arrow_forward' },
+  key: { ios: 'key.fill', md: 'key' },
+  person: { ios: 'person.crop.circle.fill', md: 'account_circle' },
+  accounts: { ios: 'person.3.fill', md: 'manage_accounts' },
+  signOut: { ios: 'rectangle.portrait.and.arrow.right', md: 'logout' },
+  wallet: { ios: 'wallet.pass.fill', md: 'account_balance_wallet' },
+  moneyIn: { ios: 'arrow.down.circle.fill', md: 'add_circle' },
+  moneyOut: { ios: 'arrow.up.circle.fill', md: 'remove_circle' },
+  borrowed: { ios: 'doc.text.fill', md: 'request_quote' },
+  goal: { ios: 'flag.fill', md: 'flag' },
+  edit: { ios: 'pencil', md: 'edit' },
+  bell: { ios: 'bell.fill', md: 'notifications' },
+  picture: { ios: 'photo.fill', md: 'image' },
+  inbox: { ios: 'tray.full.fill', md: 'inbox' },
+} as const;

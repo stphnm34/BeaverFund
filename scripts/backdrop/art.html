@@ -1,0 +1,70 @@
+<!doctype html>
+<meta charset="utf-8" />
+<script>
+// The picture behind every page: a soft sky, and rolling hills with pines at the bottom.
+const [part, mode] = location.hash.slice(1).split('-');
+const C = {
+  light: {
+    sky: ['#E3F0EE', '#F0F4EE', '#F6F3E8'],
+    sun: 'rgba(255,226,160,0.55)', cool: 'rgba(150,208,204,0.40)',
+    // Far to near: the top and the bottom of each hill.
+    hills: [['#DDEBE6', '#E6EFE6'], ['#D0E5DA', '#DCEBDD'], ['#C3DFCD', '#C6E0CC'], ['#B2D6BE', '#7DBB97']],
+    pines: ['#C2DCD0', '#AFD2BE', '#97C4A9'],
+  },
+  dark: {
+    sky: ['#0F1715', '#120F0C', '#16100B'],
+    sun: 'rgba(170,104,44,0.20)', cool: 'rgba(40,120,104,0.24)',
+    hills: [['#14201B', '#131A16'], ['#142A21', '#131F19'], ['#143528', '#12281F'], ['#164432', '#1C6348']],
+    pines: ['#173026', '#184030', '#1B5039'],
+  },
+}[mode];
+const c = document.createElement('canvas');
+const g = c.getContext('2d');
+let seed = 7;
+const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+
+if (part === 'sky') {
+  // Stretched over the whole page, so it can be small.
+  c.width = 360; c.height = 720;
+  const l = g.createLinearGradient(0, 0, 0, 720);
+  C.sky.forEach((s, i) => l.addColorStop(i / 2, s));
+  g.fillStyle = l; g.fillRect(0, 0, 360, 720);
+  for (const [x, y, r, color] of [[330, 90, 260, C.sun], [10, 250, 280, C.cool], [350, 520, 240, C.cool]]) {
+    const b = g.createRadialGradient(x, y, 0, x, y, r);
+    b.addColorStop(0, color); b.addColorStop(1, color.replace(/[\d.]+\)$/, '0)'));
+    g.fillStyle = b; g.fillRect(0, 0, 360, 720);
+  }
+  // A little grain, so the soft colours don't show as stripes.
+  const d = g.getImageData(0, 0, 360, 720);
+  for (let i = 0; i < d.data.length; i += 4) { const n = (rnd() - 0.5) * 3; for (let k = 0; k < 3; k++) d.data[i + k] += n; }
+  g.putImageData(d, 0, 0);
+} else {
+  const W = (c.width = 2400), H = (c.height = 760);
+  const shape = [
+    (x) => 130 + 60 * Math.sin(x / 330 + 0.6) + 26 * Math.sin(x / 140),
+    (x) => 270 + 55 * Math.sin(x / 400 + 2.5) + 20 * Math.sin(x / 170 + 1),
+    (x) => 410 + 50 * Math.sin(x / 350 + 4.4) + 16 * Math.sin(x / 150 + 2),
+    (x) => 560 + 34 * Math.sin(x / 450 + 1.2) + 12 * Math.sin(x / 190),
+  ];
+  const pine = (x, y, h, color) => {
+    g.fillStyle = color;
+    for (let i = 0; i < 3; i++) {
+      const top = y - h + i * h * 0.24, w = h * (0.15 + i * 0.07);
+      g.beginPath(); g.moveTo(x, top); g.quadraticCurveTo(x + w * 0.35, top + h * 0.26, x + w, top + h * 0.42);
+      g.quadraticCurveTo(x, top + h * 0.36, x - w, top + h * 0.42); g.quadraticCurveTo(x - w * 0.35, top + h * 0.26, x, top); g.fill();
+    }
+    g.fillRect(x - h * 0.025, y - h * 0.16, h * 0.05, h * 0.2);
+  };
+  shape.forEach((f, i) => {
+    // Pines in loose groups along the ridge, before the hill so it covers their feet.
+    if (i > 0) for (let x = rnd() * 120; x < W; x += 24 + rnd() * 40 + (rnd() < 0.22 ? 180 + rnd() * 240 : 0))
+      pine(x, f(x) + 8, (36 + i * 15) * (0.7 + rnd() * 0.6), C.pines[i - 1]);
+    const l = g.createLinearGradient(0, f(0) - 40, 0, H);
+    l.addColorStop(0, C.hills[i][0]); l.addColorStop(1, C.hills[i][1]);
+    g.fillStyle = l; g.beginPath(); g.moveTo(0, H);
+    for (let x = 0; x <= W; x += 6) g.lineTo(x, f(x));
+    g.lineTo(W, H); g.fill();
+  });
+}
+document.write('DATA' + c.toDataURL('image/webp', part === 'sky' ? 0.92 : 0.86).split(',')[1] + 'END');
+</script>

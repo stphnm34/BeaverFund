@@ -1,0 +1,256 @@
+<!doctype html><meta charset="utf-8"><body><script>
+// Renders the wallet and card pictures pixel by pixel: a height map (grain,
+// stitches, stamped logo) lit by one light from the top left.
+// Run with: node scripts/wallet-art/render.mjs
+const clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x));
+const mix = (a, b, t) => a + (b - a) * t;
+const smooth = (a, b, x) => { const t = clamp((x - a) / (b - a)); return t * t * (3 - 2 * t); };
+const gauss = (x, s) => Math.exp(-(x * x) / (2 * s * s));
+const lin = (hex) => [1, 3, 5].map((i) => Math.pow(parseInt(hex.slice(i, i + 2), 16) / 255, 2.2));
+const enc = (v) => 255 * Math.pow(clamp(v), 1 / 2.2);
+function hash(x, y, s = 0) {
+  let h = Math.imul(x, 374761393) ^ Math.imul(y, 668265263) ^ Math.imul(s + 11, 1274126177);
+  h = Math.imul(h ^ (h >>> 13), 1274126177);
+  return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+}
+function noise(x, y, s = 0) {
+  const xi = Math.floor(x), yi = Math.floor(y), fx = x - xi, fy = y - yi;
+  const u = fx * fx * (3 - 2 * fx), v = fy * fy * (3 - 2 * fy);
+  return mix(mix(hash(xi, yi, s), hash(xi + 1, yi, s), u), mix(hash(xi, yi + 1, s), hash(xi + 1, yi + 1, s), u), v);
+}
+function fbm(x, y, s = 0, oct = 4) {
+  let a = 0.5, r = 0, t = 0;
+  for (let i = 0; i < oct; i++) { r += a * noise(x, y, s + i); t += a; a *= 0.5; x *= 2.03; y *= 2.03; }
+  return r / t;
+}
+/** Distance to the nearest and second nearest cell centres. */
+function worley(x, y, s) {
+  const xi = Math.floor(x), yi = Math.floor(y); let a = 9, b = 9;
+  for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++) {
+    const cx = xi + i, cy = yi + j;
+    const dx = cx + 0.1 + 0.8 * hash(cx, cy, s) - x, dy = cy + 0.1 + 0.8 * hash(cx, cy, s + 1) - y;
+    const d = Math.sqrt(dx * dx + dy * dy);
+    if (d < a) { b = a; a = d; } else if (d < b) b = d;
+  }
+  return [a, b];
+}
+/** Exact distance to the shape's edge, for pixels inside the mask. */
+function distance(mask, w, h) {
+  const INF = 1e9, g = new Float64Array(w * h);
+  for (let i = 0; i < w * h; i++) g[i] = mask[i] > 127 ? INF : 0;
+  const pass = (n, get, set) => {
+    const f = new Float64Array(n), v = new Int32Array(n), z = new Float64Array(n + 1);
+    for (let q = 0; q < n; q++) f[q] = get(q);
+    let k = 0; v[0] = 0; z[0] = -INF; z[1] = INF;
+    for (let q = 1; q < n; q++) {
+      let s;
+      do { const p = v[k]; s = (f[q] + q * q - f[p] - p * p) / (2 * q - 2 * p); } while (s <= z[k] && --k > -1);
+      k++; v[k] = q; z[k] = s; z[k + 1] = INF;
+    }
+    k = 0;
+    for (let q = 0; q < n; q++) { while (z[k + 1] < q) k++; const p = v[k]; set(q, (q - p) * (q - p) + f[p]); }
+  };
+  for (let x = 0; x < w; x++) pass(h, (q) => g[q * w + x], (q, d) => { g[q * w + x] = d; });
+  for (let y = 0; y < h; y++) { const row = g.slice(y * w, y * w + w); pass(w, (q) => row[q], (q, d) => { g[y * w + q] = d; }); }
+  return Float32Array.from(g, Math.sqrt);
+}
+function canvas(w, h) { const c = document.createElement('canvas'); c.width = w; c.height = h; return [c, c.getContext('2d', { willReadFrequently: true })]; }
+
+const L = (() => { const v = [-0.42, -0.66, 0.78], n = Math.hypot(...v); return v.map((a) => a / n); })();
+const H = (() => { const v = [L[0], L[1], L[2] + 1], n = Math.hypot(...v); return v.map((a) => a / n); })();
+
+/** The beaver's face in a ring, for stamping: what's drawn is pressed in, what's cut out stays up. */
+function emblem(c, x, y, r) {
+  c.save(); c.translate(x, y); c.scale(r / 100, r / 100); c.lineCap = c.lineJoin = 'round';
+  const dot = (px, py, rx, ry = rx, turn = 0) => { c.beginPath(); c.ellipse(px, py, rx, ry, turn, 0, 7); c.fill(); };
+  c.lineWidth = 7; c.beginPath(); c.arc(0, 0, 96, 0, 7); c.stroke();
+  for (const s of [-1, 1]) dot(s * 47, -36, 19);
+  // Head with a tuft of hair, and wide cheeks.
+  c.beginPath(); c.moveTo(-50, 0); c.bezierCurveTo(-50, -46, -28, -58, -8, -58); c.quadraticCurveTo(-6, -72, 10, -76);
+  c.quadraticCurveTo(6, -68, 12, -60); c.bezierCurveTo(34, -56, 50, -44, 50, 0);
+  c.bezierCurveTo(66, 20, 52, 48, 24, 48); c.lineTo(-24, 48); c.bezierCurveTo(-52, 48, -66, 20, -50, 0); c.fill();
+  // Scarf.
+  c.beginPath(); c.moveTo(-46, 55); c.quadraticCurveTo(0, 66, 46, 55); c.lineTo(0, 86); c.closePath(); c.fill();
+  c.globalCompositeOperation = 'destination-out';
+  for (const s of [-1, 1]) { dot(s * 47, -36, 8); dot(s * 21, -18, 11, 14); }
+  dot(0, 6, 15, 10);
+  c.lineWidth = 5; c.beginPath(); c.moveTo(0, 14); c.lineTo(0, 22); c.moveTo(-30, 17); c.quadraticCurveTo(-16, 32, 0, 22); c.quadraticCurveTo(16, 32, 30, 17); c.stroke();
+  c.fillRect(-12, 28, 11, 17); c.fillRect(1, 28, 11, 17);
+  c.globalCompositeOperation = 'source-over';
+  for (const s of [-1, 1]) dot(s * 20, -16, 6, 8);
+  c.restore();
+}
+
+function leather({ w, h, path, box, base, deep, thread, stitch, stamp, logo, dim = 1, shadow, window, studs = [] }) {
+  const [mc, m] = canvas(w, h); m.fill(path, 'evenodd');
+  const md = m.getImageData(0, 0, w, h).data, mask = new Uint8Array(w * h);
+  for (let i = 0; i < w * h; i++) mask[i] = md[i * 4 + 3];
+  const D = distance(mask, w, h);
+  const ht = new Float32Array(w * h), crease = new Float32Array(w * h), th = new Float32Array(w * h), ao = new Float32Array(w * h).fill(1);
+  let st = null;
+  if (stamp) {
+    const [, c] = canvas(w, h);
+    c.filter = 'blur(1.1px)'; c.font = '700 46px "Segoe UI", Arial, sans-serif'; c.letterSpacing = '4px'; c.textAlign = 'center';
+    c.fillText('BeaverFund', w / 2, stamp);
+    if (logo) { c.filter = 'blur(0.8px)'; emblem(c, ...logo); }
+    st = c.getImageData(0, 0, w, h).data;
+  }
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const i = y * w + x; if (!mask[i]) continue;
+    const d = D[i];
+    const wx = x + 9 * (noise(x / 31, y / 31, 5) - 0.5), wy = y + 9 * (noise(x / 31, y / 31, 8) - 0.5);
+    const [a, b] = worley(wx / 12.5, wy / 11, 21), [a2, b2] = worley(wx / 5.6, wy / 5.2, 47);
+    const c1 = 1 - smooth(0.02, 0.3, b - a), c2 = 1 - smooth(0.02, 0.35, b2 - a2);
+    const str = 0.45 + 0.75 * fbm(x / 130, y / 130, 3, 3);
+    crease[i] = clamp((c1 * 0.58 + c2 * 0.24) * str);
+    let z = 0.74 * str * (1.5 * (1 - c1) - 0.5 * a + 0.45 * (1 - c2)) + 0.25 * noise(x / 1.7, y / 1.7, 9);
+    z *= smooth(3, 22, d) * 0.9 + 0.1; // the edge is rubbed smooth
+    z += 8 * (fbm(x / 210, y / 170, 31, 2) - 0.5);
+    const t = clamp(d / 15); z += 9 * Math.sqrt(1 - (1 - t) * (1 - t));
+    z -= 1.7 * gauss(d - 21, 1.7); // creased line along the edge
+    if (stitch) z -= 3 * gauss(d - stitch, 6.5);
+    if (st) { const s = st[i * 4 + 3] / 255; z = mix(z, 4.5, s); ao[i] *= 1 - 0.5 * s; crease[i] *= 1 - s; }
+    ht[i] = z;
+  }
+  // One line of thread inside the outer edge, and one around the picture window if there is one.
+  for (const from of stitch ? (window ? [0, window] : [0]) : []) { // walk the line `stitch` px inside the edge, then lay one thread every `pitch`
+    const pts = trace(D, w, h, stitch, from), pitch = 25, len = [0];
+    for (let i = 1; i < pts.length; i++) len[i] = len[i - 1] + Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]);
+    const total = len.at(-1), n = Math.round(total / pitch), step = total / n;
+    const at = (s) => { s = ((s % total) + total) % total; let k = 1; while (len[k] < s) k++; const f = (s - len[k - 1]) / (len[k] - len[k - 1] || 1); return [mix(pts[k - 1][0], pts[k][0], f), mix(pts[k - 1][1], pts[k][1], f)]; };
+    for (let k = 0; k < n; k++) {
+      const p = at(k * step - 7), q = at(k * step + 7), cx = (p[0] + q[0]) / 2, cy = (p[1] + q[1]) / 2;
+      const ang = Math.atan2(q[1] - p[1], q[0] - p[0]) + 0.13, ca = Math.cos(ang), sa = Math.sin(ang), hl = 7.6, r = 3.7;
+      for (let y = Math.floor(cy - 22); y < cy + 22; y++) for (let x = Math.floor(cx - 22); x < cx + 22; x++) {
+        const i = y * w + x, dx = x - cx, dy = y - cy, u = dx * ca + dy * sa, v = -dx * sa + dy * ca;
+        for (const e of [-1, 1]) { const hd = Math.hypot(u - e * (hl + 3.8), v); ao[i] *= 1 - 0.75 * (1 - smooth(1.6, 4.6, hd)); ht[i] -= 1.6 * (1 - smooth(1, 5, hd)); }
+        const su = (dx - 2) * ca + (dy - 3.2) * sa, sv = -(dx - 2) * sa + (dy - 3.2) * ca;
+        ao[i] *= 1 - 0.5 * (1 - smooth(r - 1, r + 4, Math.hypot(Math.max(0, Math.abs(su) - hl), sv)));
+        const dd = Math.hypot(Math.max(0, Math.abs(u) - hl), v), cov = 1 - smooth(r - 0.7, r + 0.5, dd);
+        if (cov > 0) {
+          const twist = Math.sin(u * 1.5 + v * 1.25);
+          th[i] = Math.max(th[i], cov);
+          ht[i] = mix(ht[i], 10.5 + 1.15 * Math.sqrt(Math.max(0, r * r - dd * dd)) + 0.36 * twist, cov);
+          ao[i] = mix(ao[i], (0.86 + 0.14 * twist) * (1 - 0.35 * smooth(hl - 2, hl + r, Math.abs(u))), cov);
+        }
+      }
+    }
+  }
+  const [out, o] = canvas(w, h), img = o.createImageData(w, h), B = lin(base), K = lin(deep), T = lin(thread || '#ffffff');
+  for (let y = 1; y < h - 1; y++) for (let x = 1; x < w - 1; x++) {
+    const i = y * w + x; if (!mask[i]) continue;
+    const gx = mask[i - 1] && mask[i + 1] ? (ht[i + 1] - ht[i - 1]) / 2 : 0, gy = mask[i - w] && mask[i + w] ? (ht[i + w] - ht[i - w]) / 2 : 0;
+    const k = 0.52, inv = 1 / Math.hypot(gx * k, gy * k, 1), nx = -gx * k * inv, ny = -gy * k * inv;
+    const dif = Math.max(0, nx * L[0] + ny * L[1] + inv * L[2]), sp = Math.max(0, nx * H[0] + ny * H[1] + inv * H[2]);
+    const px = (x - box.x) / box.w, py = (y - box.y) / box.h, d = D[i];
+    const key = 0.6 + 0.62 * Math.exp(-((px - 0.3) ** 2 / 0.22 + (py - 0.2) ** 2 / 0.4)) ;
+    const pat = fbm(x / 150, y / 120, 61, 4), wear = clamp(0.62 * (pat - 0.28) * 1.9 + 0.2);
+    const dark = clamp(0.5 * crease[i] + 0.8 * (1 - smooth(1, 17, d)) + 0.3 * (1 - smooth(20, 95, d)) + 0.36 * (1 - wear));
+    const sheen = (0.05 * Math.pow(sp, 18) + 0.085 * Math.pow(sp, 70)) * key * (1 - 0.6 * crease[i]) * smooth(4, 20, d);
+    for (let c = 0; c < 3; c++) {
+      let alb = mix(B[c], K[c], dark);
+      alb = mix(alb, T[c], th[i]);
+      const s = mix(sheen, 0.03 * Math.pow(sp, 10), th[i]);
+      const v = (alb * (0.3 + 1.15 * dif) * key * ao[i] + s * ao[i]) * dim;
+      img.data[i * 4 + c] = enc(v) + (hash(x, y, 90 + c) - 0.5) * 2.4;
+    }
+    img.data[i * 4 + 3] = mask[i];
+  }
+  o.putImageData(img, 0, 0);
+  for (const [x, y, r] of studs) stud(o, x, y, r);
+  if (!shadow) return out;
+  const [fin, f] = canvas(w, h);
+  for (const [blur, dy, al] of shadow) { f.save(); f.shadowColor = `rgba(0,0,0,${al})`; f.shadowBlur = blur; f.shadowOffsetY = dy; f.fill(path, 'evenodd'); f.restore(); }
+  f.globalCompositeOperation = 'destination-out'; f.fill(path); f.globalCompositeOperation = 'source-over';
+  f.drawImage(out, 0, 0); return fin;
+}
+/** A round metal snap. */
+function stud(c, x, y, r) {
+  const disc = (radius, stops, dx = 0, dy = 0) => {
+    const g = c.createRadialGradient(x + dx * radius, y + dy * radius, 0, x, y, radius);
+    for (const [at, col] of stops) g.addColorStop(at, col);
+    c.fillStyle = g; c.beginPath(); c.arc(x, y, radius, 0, 7); c.fill();
+  };
+  c.save(); c.shadowColor = 'rgba(0,0,0,0.7)'; c.shadowBlur = 10; c.shadowOffsetY = 5;
+  disc(r, [[0, '#e9e6dc'], [0.6, '#b5b1a4'], [1, '#6d695e']], -0.35, -0.4); c.restore();
+  disc(r * 0.8, [[0, '#8b877b'], [0.9, '#a7a396'], [1, '#dedacd']], 0.35, 0.4);
+  disc(r * 0.66, [[0, '#fbfaf5'], [0.35, '#cfcbbf'], [1, '#86826f']], -0.4, -0.45);
+}
+/** Follows the contour D = level around the middle of the shape, by angle-free marching. */
+function trace(D, w, h, level, from = 0) {
+  const s = (x, y) => { const xi = Math.floor(x), yi = Math.floor(y), fx = x - xi, fy = y - yi, i = yi * w + xi; return mix(mix(D[i], D[i + 1], fx), mix(D[i + w], D[i + w + 1], fx), fy); };
+  let x = w / 2, y = from; while (s(x, y) < level) y += from ? -0.5 : 0.5;
+  const pts = [[x, y]], x0 = x, y0 = y; let dir = [1, 0];
+  for (let n = 0; n < 9000; n++) {
+    const e = 2.5, gx = s(x + e, y) - s(x - e, y), gy = s(x, y + e) - s(x, y - e), g = Math.hypot(gx, gy) || 1;
+    let t = [gy / g, -gx / g]; if (t[0] * dir[0] + t[1] * dir[1] < 0) t = [-t[0], -t[1]];
+    t = [mix(dir[0], t[0], 0.35), mix(dir[1], t[1], 0.35)]; const q = Math.hypot(...t); dir = [t[0] / q, t[1] / q];
+    x += dir[0]; y += dir[1];
+    const err = (level - s(x, y)) * 0.4; x += (gx / g) * err; y += (gy / g) * err;
+    pts.push([x, y]); if (n > 60 && Math.hypot(x - x0, y - y0) < 1) break;
+  }
+  pts.push([x0, y0]); return pts;
+}
+
+function card(kind) {
+  const w = 1120, h = 706, [out, o] = canvas(w, h), img = o.createImageData(w, h);
+  const pal = { green: ['#0b4a35', '#27795a', '#7d7a38'], steel: ['#17191b', '#34383b', '#6c7276'], gold: ['#a37a35', '#d9b873', '#f7e6b8'], blue: ['#0c1d3a', '#234a82', '#86aeda'], teal: ['#05363a', '#0f7277', '#7fd0cb'], wine: ['#33070f', '#7d1e30', '#dc8f98'], copper: ['#4a1f0c', '#a65429', '#f0b48c'] }[kind].map(lin);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const i = (y * w + x) * 4, px = x / w, py = y / h; let col;
+    const edge = Math.min(y, x, w - 1 - x);
+    if (kind === 'green') { // printed satin plastic with map contour lines
+      const f = (X, Y) => fbm(X / 300 + 3, Y / 190, 70, 3) * 17;
+      const v = f(x, y), g = Math.hypot(f(x + 1, y) - v, f(x, y + 1) - v) + 1e-4;
+      const line = 1 - smooth(0.35, 1.35, Math.abs(v - Math.round(v)) / g);
+      const t = clamp(px * 1.05 + py * 0.2 - 0.08 + 0.22 * (fbm(px * 3, py * 3, 12, 3) - 0.5));
+      const a = t < 0.6 ? 0 : 1, u = a ? (t - 0.6) / 0.4 : t / 0.6;
+      const gloss = 0.1 * gauss(px + py * 0.55 - 0.5, 0.07) + 0.05 * gauss(px + py * 0.55 - 0.72, 0.03);
+      col = [0, 1, 2].map((c) => mix(pal[a][c], pal[a + 1][c], smooth(0, 1, u) * (a ? 0.8 : 1)) * (1 - 0.1 * py) + line * 0.055 + gloss);
+    } else { // brushed metal: long scratches plus broad reflections
+      const br = 0.5 * noise(x / 190, y * 0.9, 4) + 0.3 * noise(x / 60, y * 1.7, 6) + 0.2 * noise(x / 420, y / 2.6, 7);
+      const X = px + 0.22 * py + 0.015 * (br - 0.5);
+      const refl = 0.75 * gauss(X - 0.3, 0.13) + 0.95 * gauss(X - 0.83, 0.09) + 0.3 * gauss(X - 0.58, 0.035);
+      const t = clamp(0.16 + 0.62 * refl + 0.36 * (br - 0.5)), a = t < 0.5 ? 0 : 1, u = a ? t * 2 - 1 : t * 2;
+      col = [0, 1, 2].map((c) => mix(pal[a][c], pal[a + 1][c], u));
+    }
+    const rim = 0.32 * (1 - smooth(0.6, 3.2, edge)), gr = (hash(x, y, 33) - 0.5) * 2.2;
+    for (let c = 0; c < 3; c++) img.data[i + c] = enc(col[c] + rim * (0.25 + col[c])) + gr;
+    img.data[i + 3] = 255;
+  }
+  o.putImageData(img, 0, 0); return out;
+}
+
+const HIDE = { cognac: ['#a9602c', '#43200d', '#ecd3a0'], forest: ['#2c6248', '#0a2419', '#e3cf9f'] };
+function build(name) {
+  if (name === 'sheen') {
+    const [c, x] = canvas(400, 240), g = x.createLinearGradient(60, 0, 340, 90);
+    for (const [at, al] of [[0, 0], [0.3, 0.06], [0.46, 0.32], [0.52, 0.26], [0.7, 0.06], [1, 0]]) g.addColorStop(at, `rgba(255,255,255,${al})`);
+    x.fillStyle = g; x.fillRect(0, 0, 400, 240); return c;
+  }
+  if (name.startsWith('card-')) return card(name.slice(5));
+  const [part, hide] = name.split('-'), [base, deep, thread] = HIDE[hide];
+  // The folding wallet: each piece is one half of the open wallet, 600 × 880.
+  const half = (radii, rest) => {
+    const p = new Path2D(); p.roundRect(2, 2, 596, 876, radii);
+    return { w: 600, h: 880, box: { x: 2, y: 2, w: 596, h: 876 }, path: p, base, deep, thread, ...rest };
+  };
+  if (part === 'cover') return leather(half([12, 62, 62, 12], { stitch: 32, stamp: 786, studs: [[542, 440, 25]] }));
+  if (part === 'photo') {
+    const piece = half([62, 12, 12, 62], { stitch: 32, window: 110 });
+    // The window the picture shows through, with a notch for a thumb.
+    const hole = new Path2D();
+    hole.moveTo(128, 130); hole.lineTo(472, 130); hole.arcTo(490, 130, 490, 148, 18); hole.lineTo(490, 732); hole.arcTo(490, 750, 472, 750, 18);
+    hole.lineTo(128, 750); hole.arcTo(110, 750, 110, 732, 18); hole.lineTo(110, 148); hole.arcTo(110, 130, 128, 130, 18);
+    hole.closePath(); piece.path.addPath(hole);
+    return leather(piece);
+  }
+  if (part === 'base') return leather(half([12, 62, 62, 12], { dim: 0.6 }));
+  if (part === 'pouch') {
+    const p = new Path2D(); p.roundRect(2, 42, 596, 286, [10, 18, 62, 12]);
+    return leather({ w: 600, h: 330, box: { x: 2, y: 42, w: 596, h: 286 }, path: p, base, deep, thread, stitch: 30, stamp: 280, logo: [300, 156, 72], studs: [[500, 246, 25]], shadow: [[16, -5, 0.65]] });
+  }
+  throw new Error('No picture called ' + name);
+}
+const name = new URLSearchParams(location.search).get('n') || location.hash.slice(1);
+document.body.textContent = 'DATA' + build(name).toDataURL('image/webp', 0.86).split(',')[1] + 'END';
+</script>
